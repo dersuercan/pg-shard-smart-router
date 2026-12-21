@@ -1,0 +1,96 @@
+services:
+  shard-0-primary:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+      POSTGRES_HOST_AUTH_METHOD: md5
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=4
+      - -c
+      - max_replication_slots=4
+      - -c
+      - hot_standby=on
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./00-hba.sh:/docker-entrypoint-initdb.d/00-hba.sh:ro
+      - ./init-primary.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  shard-0-replica-0:
+    image: postgres:16-alpine
+    depends_on:
+      shard-0-primary:
+        condition: service_healthy
+    environment:
+      PRIMARY_HOST: shard-0-primary
+      POSTGRES_PASSWORD: postgres
+      PGDATA: /var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "/replica-entrypoint.sh"]
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./replica-entrypoint.sh:/replica-entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  shard-1-primary:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+      POSTGRES_HOST_AUTH_METHOD: md5
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=4
+      - -c
+      - max_replication_slots=4
+      - -c
+      - hot_standby=on
+    ports:
+      - "5435:5432"
+    volumes:
+      - ./00-hba.sh:/docker-entrypoint-initdb.d/00-hba.sh:ro
+      - ./init-primary.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  shard-1-replica-0:
+    image: postgres:16-alpine
+    depends_on:
+      shard-1-primary:
+        condition: service_healthy
+    environment:
+      PRIMARY_HOST: shard-1-primary
+      POSTGRES_PASSWORD: postgres
+      PGDATA: /var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "/replica-entrypoint.sh"]
+    ports:
+      - "5436:5432"
+    volumes:
+      - ./replica-entrypoint.sh:/replica-entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 2s
+      retries: 15

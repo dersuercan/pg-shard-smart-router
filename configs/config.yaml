@@ -1,0 +1,55 @@
+server:
+  listen_addr: ":6432"
+  admin_addr: ":8080"
+  log_level: "info"
+
+routing:
+  shard_key_column: "tenant_id"
+  virtual_nodes: 128
+  ryow_window: "2s"
+  session_param: "app.tenant_id"
+
+pool:
+  max_open_conns: 16
+  max_idle_conns: 4
+  acquire_timeout: "5s"
+  idle_timeout: "5m"
+  connect_timeout: "3s"
+
+health_check:
+  interval: "3s"
+  timeout: "1s"
+  failure_threshold: 2
+
+shards:
+  - id: "shard-0"
+    primary:
+      id: "shard-0-primary"
+      host: "127.0.0.1"
+      port: 5433
+      user: "postgres"
+      password: "postgres"
+      database: "app"
+    replicas:
+      - id: "shard-0-replica-0"
+        host: "127.0.0.1"
+        port: 5434
+        user: "postgres"
+        password: "postgres"
+        database: "app"
+
+  - id: "shard-1"
+    primary:
+      id: "shard-1-primary"
+      host: "127.0.0.1"
+      port: 5435
+      user: "postgres"
+      password: "postgres"
+      database: "app"
+    replicas:
+      - id: "shard-1-replica-0"
+        host: "127.0.0.1"
+        port: 5436
+        user: "postgres"
+        password: "postgres"
+        database: "app"
