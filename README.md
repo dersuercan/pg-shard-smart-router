@@ -4,33 +4,7 @@ A PostgreSQL wire-protocol (v3) smart shard router written in Go. Standard Postg
 
 ## Architecture
 
-```text
-  psql / pgx / libpq
-          │  PostgreSQL Wire Protocol v3 (Simple & Extended Query)
-          ▼
-┌────────────────────────────────────────────────────────────────┐
-│                     pg-shard-smart-router                      │
-│                                                                │
-│  ┌──────────────────┐   ┌──────────────────┐   ┌────────────┐  │
-│  │  Wire Frontend   │──▶│   SQL Analyzer   │──▶│   Router   │  │
-│  │   (pgproto3)     │   │  (libpg_query)   │   │  Hash Ring │  │
-│  └──────────────────┘   └──────────────────┘   │  R/W + RYOW│  │
-│                                                └─────┬──────┘  │
-│  ┌──────────────────┐   ┌──────────────────┐         │         │
-│  │    Admin API     │   │  Health Checker  │◀────────┤         │
-│  │ /admin /metrics  │   │  (SELECT 1 loop) │         │         │
-│  └──────────────────┘   └──────────────────┘         ▼         │
-│                                             ┌────────────────┐ │
-│                                             │ Per-Node Pools │ │
-│                                             └───────┬────────┘ │
-└─────────────────────────────────────────────────────┼──────────┘
-                             ┌────────────────────────┴────────────────────────┐
-                             ▼                                                 ▼
-                  ┌────────────────────┐                            ┌────────────────────┐
-                  │      shard-0       │                            │      shard-1       │
-                  │ Primary ──▶ Replica│                            │ Primary ──▶ Replica│
-                  └────────────────────┘                            └────────────────────┘
-```
+![pg-shard-smart-router Architecture](docs/architecture.jpg)
 
 ## Key Features
 
