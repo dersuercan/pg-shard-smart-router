@@ -45,8 +45,17 @@ func (k StmtKind) String() string {
 	}
 }
 
+type RouteHint int
+
+const (
+	HintNone RouteHint = iota
+	HintPrimary
+	HintReplica
+)
+
 type Analysis struct {
 	Kind             StmtKind
+	Hint             RouteHint
 	ShardKey         string
 	ShardKeyParamIdx int
 	TenantValue      string
@@ -78,7 +87,9 @@ func (a *Analyzer) Analyze(sql string) (*Analysis, error) {
 		return &Analysis{Kind: StmtSystem}, nil
 	}
 
-	res := &Analysis{}
+	res := &Analysis{
+		Hint: extractRouteHint(sql),
+	}
 	switch s := tree.Stmts[0].Stmt.GetNode().(type) {
 	case *pg_query.Node_SelectStmt:
 		sel := s.SelectStmt
@@ -258,4 +269,28 @@ func extractValue(node *pg_query.Node) (string, int) {
 		}
 	}
 	return "", 0
+}
+
+func extractRouteHint(sql string) RouteHint {
+	for i := 0; i < len(sql); {
+		start := strings.Index(sql[i:], "/*+")
+		if start < 0 {
+			return HintNone
+		}
+		start += i + 3
+		end := strings.Index(sql[start:], "*/")
+		if end < 0 {
+			return HintNone
+		}
+		for _, tok := range strings.Fields(sql[start : start+end]) {
+			switch strings.ToLower(tok) {
+			case "route:primary":
+				return HintPrimary
+			case "route:replica":
+				return HintReplica
+			}
+		}
+		i = start + end + 2
+	}
+	return HintNone
 }

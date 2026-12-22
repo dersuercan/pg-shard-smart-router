@@ -2,7 +2,6 @@ package config
 
 import (
 	"testing"
-	"time"
 )
 
 func TestParseAndDefaults(t *testing.T) {
@@ -31,9 +30,6 @@ shards:
 	}
 	if cfg.Routing.ShardKeyColumn != "tenant_id" {
 		t.Errorf("expected default shard_key_column tenant_id, got %q", cfg.Routing.ShardKeyColumn)
-	}
-	if cfg.Routing.RYOWWindow != 2*time.Second {
-		t.Errorf("expected default ryow_window 2s, got %v", cfg.Routing.RYOWWindow)
 	}
 	if cfg.Shards[0].Primary.ID != "shard-0-primary" {
 		t.Errorf("expected generated primary id shard-0-primary, got %q", cfg.Shards[0].Primary.ID)

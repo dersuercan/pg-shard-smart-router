@@ -6,7 +6,6 @@ server:
 routing:
   shard_key_column: "tenant_id"
   virtual_nodes: 128
-  ryow_window: "2s"
   session_param: "app.tenant_id"
 
 pool:

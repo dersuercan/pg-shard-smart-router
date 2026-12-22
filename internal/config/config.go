@@ -24,10 +24,9 @@ type ServerConfig struct {
 }
 
 type RoutingConfig struct {
-	ShardKeyColumn string        `yaml:"shard_key_column"`
-	VirtualNodes   int           `yaml:"virtual_nodes"`
-	RYOWWindow     time.Duration `yaml:"ryow_window"`
-	SessionParam   string        `yaml:"session_param"`
+	ShardKeyColumn string `yaml:"shard_key_column"`
+	VirtualNodes   int    `yaml:"virtual_nodes"`
+	SessionParam   string `yaml:"session_param"`
 }
 
 type PoolConfig struct {
@@ -99,9 +98,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Routing.VirtualNodes <= 0 {
 		c.Routing.VirtualNodes = 128
-	}
-	if c.Routing.RYOWWindow == 0 {
-		c.Routing.RYOWWindow = 2 * time.Second
 	}
 	if c.Routing.SessionParam == "" {
 		c.Routing.SessionParam = "app.tenant_id"

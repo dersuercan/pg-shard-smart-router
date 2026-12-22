@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/dersuercan/pg-shard-smart-router/internal/config"
 	"github.com/dersuercan/pg-shard-smart-router/internal/parser"
@@ -25,7 +24,6 @@ func testConfig() *config.Config {
 		Routing: config.RoutingConfig{
 			ShardKeyColumn: "tenant_id",
 			VirtualNodes:   128,
-			RYOWWindow:     2 * time.Second,
 		},
 		Shards: []config.ShardConfig{
 			{
@@ -69,10 +67,8 @@ func TestHashRingDistribution(t *testing.T) {
 	}
 }
 
-func TestRouterReadWriteAndRYOW(t *testing.T) {
+func TestRouterReadWriteAndHints(t *testing.T) {
 	r := New(testConfig(), stubHealth{})
-	now := time.Now()
-	r.nowFn = func() time.Time { return now }
 
 	wTarget, err := r.Route(RouteRequest{
 		Kind:     parser.StmtWrite,
@@ -99,28 +95,40 @@ func TestRouterReadWriteAndRYOW(t *testing.T) {
 		t.Fatalf("read shard %s != write shard %s", rTarget.ShardID, wTarget.ShardID)
 	}
 
-	ryowTarget, err := r.Route(RouteRequest{
-		Kind:        parser.StmtRead,
-		ShardKey:    "tenant-42",
-		LastWriteAt: map[string]time.Time{wTarget.ShardID: now.Add(-500 * time.Millisecond)},
+	hintPrimary, err := r.Route(RouteRequest{
+		Kind:     parser.StmtRead,
+		Hint:     parser.HintPrimary,
+		ShardKey: "tenant-42",
 	})
 	if err != nil {
-		t.Fatalf("ryow route failed: %v", err)
+		t.Fatalf("hint-primary route failed: %v", err)
 	}
-	if ryowTarget.Role != RolePrimary || ryowTarget.Reason != "ryow" {
-		t.Fatalf("expected primary/ryow, got %s/%s", ryowTarget.Role, ryowTarget.Reason)
+	if hintPrimary.Role != RolePrimary || hintPrimary.Reason != "hint-primary" {
+		t.Fatalf("expected primary/hint-primary, got %s/%s", hintPrimary.Role, hintPrimary.Reason)
 	}
 
-	afterRYOW, err := r.Route(RouteRequest{
-		Kind:        parser.StmtRead,
-		ShardKey:    "tenant-42",
-		LastWriteAt: map[string]time.Time{wTarget.ShardID: now.Add(-3 * time.Second)},
+	hintReplica, err := r.Route(RouteRequest{
+		Kind:     parser.StmtRead,
+		Hint:     parser.HintReplica,
+		ShardKey: "tenant-42",
 	})
 	if err != nil {
-		t.Fatalf("post-ryow route failed: %v", err)
+		t.Fatalf("hint-replica route failed: %v", err)
 	}
-	if afterRYOW.Role != RoleReplica {
-		t.Fatalf("expected replica after RYOW window, got %s", afterRYOW.Role)
+	if hintReplica.Role != RoleReplica || hintReplica.Reason != "hint-replica" {
+		t.Fatalf("expected replica/hint-replica, got %s/%s", hintReplica.Role, hintReplica.Reason)
+	}
+
+	writeWithReplicaHint, err := r.Route(RouteRequest{
+		Kind:     parser.StmtWrite,
+		Hint:     parser.HintReplica,
+		ShardKey: "tenant-42",
+	})
+	if err != nil {
+		t.Fatalf("write with replica hint failed: %v", err)
+	}
+	if writeWithReplicaHint.Role != RolePrimary {
+		t.Fatalf("writes must always route to primary, got %s", writeWithReplicaHint.Role)
 	}
 }
 

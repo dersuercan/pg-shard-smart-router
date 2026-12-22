@@ -9,6 +9,7 @@ func TestAnalyze(t *testing.T) {
 		name         string
 		sql          string
 		wantKind     StmtKind
+		wantHint     RouteHint
 		wantKey      string
 		wantParamIdx int
 		wantTenant   string
@@ -103,6 +104,20 @@ func TestAnalyze(t *testing.T) {
 			sql:      "SHOW server_version",
 			wantKind: StmtSystem,
 		},
+		{
+			name:     "select with primary route hint",
+			sql:      "/*+ route:primary */ SELECT * FROM events WHERE tenant_id = 'acme'",
+			wantKind: StmtRead,
+			wantHint: HintPrimary,
+			wantKey:  "acme",
+		},
+		{
+			name:     "select with replica route hint",
+			sql:      "SELECT /*+ ROUTE:REPLICA */ * FROM events WHERE tenant_id = 7",
+			wantKind: StmtRead,
+			wantHint: HintReplica,
+			wantKey:  "7",
+		},
 	}
 
 	for _, tc := range tests {
@@ -113,6 +128,9 @@ func TestAnalyze(t *testing.T) {
 			}
 			if got.Kind != tc.wantKind {
 				t.Errorf("Kind = %v, want %v", got.Kind, tc.wantKind)
+			}
+			if got.Hint != tc.wantHint {
+				t.Errorf("Hint = %v, want %v", got.Hint, tc.wantHint)
 			}
 			if got.ShardKey != tc.wantKey {
 				t.Errorf("ShardKey = %q, want %q", got.ShardKey, tc.wantKey)

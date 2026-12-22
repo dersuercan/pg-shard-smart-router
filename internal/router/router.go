@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
-	"time"
 
 	"github.com/dersuercan/pg-shard-smart-router/internal/config"
 	"github.com/dersuercan/pg-shard-smart-router/internal/parser"
@@ -29,10 +28,10 @@ type HealthChecker interface {
 
 type RouteRequest struct {
 	Kind          parser.StmtKind
+	Hint          parser.RouteHint
 	ShardKey      string
 	InTx          bool
 	PinnedShardID string
-	LastWriteAt   map[string]time.Time
 }
 
 type Target struct {
@@ -52,8 +51,6 @@ type Router struct {
 	shards     map[string]*shardEntry
 	shardOrder []string
 	health     HealthChecker
-	ryowWindow time.Duration
-	nowFn      func() time.Time
 }
 
 func New(cfg *config.Config, health HealthChecker) *Router {
@@ -70,8 +67,6 @@ func New(cfg *config.Config, health HealthChecker) *Router {
 		shards:     shards,
 		shardOrder: order,
 		health:     health,
-		ryowWindow: cfg.Routing.RYOWWindow,
-		nowFn:      time.Now,
 	}
 }
 
@@ -120,12 +115,16 @@ func (r *Router) Route(req RouteRequest) (Target, error) {
 		return r.primaryTarget(shardID, entry.cfg.Primary, reason)
 	}
 
-	if r.withinRYOW(req.LastWriteAt, shardID) && r.isHealthy(entry.cfg.Primary.ID) {
-		return Target{ShardID: shardID, Node: entry.cfg.Primary, Role: RolePrimary, Reason: "ryow"}, nil
+	if req.Hint == parser.HintPrimary {
+		return r.primaryTarget(shardID, entry.cfg.Primary, "hint-primary")
 	}
 
 	if replica, ok := r.pickHealthyReplica(entry); ok {
-		return Target{ShardID: shardID, Node: replica, Role: RoleReplica, Reason: "replica"}, nil
+		reason := "replica"
+		if req.Hint == parser.HintReplica {
+			reason = "hint-replica"
+		}
+		return Target{ShardID: shardID, Node: replica, Role: RoleReplica, Reason: reason}, nil
 	}
 
 	return r.primaryTarget(shardID, entry.cfg.Primary, "primary-fallback")
@@ -144,14 +143,6 @@ func (r *Router) primaryTarget(shardID string, node config.NodeConfig, reason st
 		return Target{}, fmt.Errorf("%w: %s", ErrShardUnavailable, node.ID)
 	}
 	return Target{ShardID: shardID, Node: node, Role: RolePrimary, Reason: reason}, nil
-}
-
-func (r *Router) withinRYOW(lastWriteAt map[string]time.Time, shardID string) bool {
-	if r.ryowWindow <= 0 || lastWriteAt == nil {
-		return false
-	}
-	t, ok := lastWriteAt[shardID]
-	return ok && r.nowFn().Sub(t) < r.ryowWindow
 }
 
 func (r *Router) pickHealthyReplica(entry *shardEntry) (config.NodeConfig, bool) {

@@ -19,14 +19,13 @@ import (
 	"github.com/dersuercan/pg-shard-smart-router/internal/router"
 )
 
-func startTestRouter(t *testing.T, ryowWindow time.Duration) (string, *router.Router, func()) {
+func startTestRouter(t *testing.T) (string, *router.Router, func()) {
 	t.Helper()
 
 	cfg, err := config.Load("../configs/config.yaml")
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	cfg.Routing.RYOWWindow = ryowWindow
 
 	ctx, cancel := context.WithCancel(context.Background())
 	hc := health.NewChecker(cfg, nil)
@@ -91,7 +90,7 @@ func connectDirect(t *testing.T, port int) *pgx.Conn {
 }
 
 func TestEndToEndShardingAndReadWriteSplit(t *testing.T) {
-	addr, rtr, cleanup := startTestRouter(t, 1500*time.Millisecond)
+	addr, rtr, cleanup := startTestRouter(t)
 	defer cleanup()
 
 	ctx := context.Background()
@@ -142,20 +141,19 @@ func TestEndToEndShardingAndReadWriteSplit(t *testing.T) {
 	}
 
 	var payload string
-	if err := conn.QueryRow(ctx, "SELECT payload FROM events WHERE tenant_id = $1", tenantA).Scan(&payload); err != nil {
-		t.Fatalf("ryow read failed: %v", err)
+	var inRecovery bool
+	if err := conn.QueryRow(ctx, "/*+ route:primary */ SELECT payload, pg_is_in_recovery() FROM events WHERE tenant_id = $1", tenantA).Scan(&payload, &inRecovery); err != nil {
+		t.Fatalf("hint-primary read failed: %v", err)
 	}
-	if payload != `{"shard":0}` {
-		t.Fatalf("unexpected payload %q", payload)
+	if payload != `{"shard":0}` || inRecovery {
+		t.Fatalf("expected primary read with payload={shard:0}, got payload=%q inRecovery=%v", payload, inRecovery)
 	}
 
-	time.Sleep(1800 * time.Millisecond)
-	var inRecovery bool
-	if err := conn.QueryRow(ctx, "SELECT pg_is_in_recovery() FROM events WHERE tenant_id = $1 LIMIT 1", tenantA).Scan(&inRecovery); err != nil {
-		t.Fatalf("replica read failed: %v", err)
+	if err := conn.QueryRow(ctx, "/*+ route:replica */ SELECT pg_is_in_recovery() FROM events WHERE tenant_id = $1 LIMIT 1", tenantA).Scan(&inRecovery); err != nil {
+		t.Fatalf("hint-replica read failed: %v", err)
 	}
 	if !inRecovery {
-		t.Fatalf("expected post-RYOW read to hit read replica (pg_is_in_recovery=true), got false")
+		t.Fatalf("expected replica read (pg_is_in_recovery=true), got false")
 	}
 
 	tx, err := conn.Begin(ctx)

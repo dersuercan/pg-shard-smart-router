@@ -15,11 +15,11 @@ A PostgreSQL wire-protocol (v3) smart shard router written in Go. Standard Postg
   - Startup options: `options=-c app.tenant_id=<tenant>`
   - Session SQL: `SET app.tenant_id = '<tenant>'` / `RESET app.tenant_id`
 - **Consistent Hash Ring**: Virtual-node SHA-256 ring (`virtual_nodes: 128`) for deterministic, balanced tenant-to-shard mapping.
-- **Read/Write Splitting & Read-Your-Own-Writes (RYOW)**:
-  - `SELECT` statements route round-robin to healthy read replicas.
+- **Stateless Read/Write Splitting & SQL Route Hints**:
+  - `SELECT` statements route round-robin to healthy read replicas by default.
   - Writes, `SELECT ... FOR UPDATE`, and explicit transactions (`BEGIN ... COMMIT`) pin to the shard primary.
+  - Clients that require read-your-own-writes or explicit target selection pass stateless SQL comment hints—`/*+ route:primary */` or `/*+ route:replica */`—with zero router-side per-user state or extra round-trips.
   - Lazy transaction `BEGIN` defers primary acquisition until the first statement inside the transaction resolves its shard, and rejects cross-shard transactions cleanly (`SQLSTATE 0A000`).
-  - After a write on a shard, reads from that session pin to primary for `ryow_window` (default `2s`) to prevent stale replica reads.
 - **Per-Node Connection Pooling & Active Health Checks**: Bounded transaction-mode connection pools per primary/replica, paired with a background health prober that ejects unhealthy replicas (falling back seamlessly to primary) and surfaces clean Postgres errors (`57P03`) if a primary is unreachable.
 - **Observability & Admin API**:
   - `GET /healthz` — cluster liveness
@@ -42,7 +42,7 @@ pg-shard-smart-router/
 │   ├── parser/           # libpg_query SQL AST analyzer
 │   ├── pool/             # Per-node bounded Postgres wire connection pools
 │   ├── protocol/         # PostgreSQL v3 wire-protocol server & session state
-│   └── router/           # Consistent hash ring, R/W split, and RYOW logic
+│   └── router/           # Consistent hash ring, R/W split, and route hints
 ├── tests/                # End-to-end integration tests (build tag: integration)
 └── Makefile
 ```
@@ -73,11 +73,11 @@ psql "postgres://postgres:postgres@127.0.0.1:6432/app?sslmode=disable"
 INSERT INTO events (tenant_id, event_type, payload) VALUES ('acme', 'signup', '{"plan":"pro"}');
 INSERT INTO events (tenant_id, event_type, payload) VALUES ('globex', 'signup', '{"plan":"free"}');
 
--- Immediate read pins to primary (RYOW)
+-- Default SELECT routes to the streaming replica (pg_is_in_recovery = t)
 SELECT tenant_id, payload, pg_is_in_recovery() FROM events WHERE tenant_id = 'acme';
 
--- Wait >2s (RYOW window expires): read routes to the streaming replica (pg_is_in_recovery = t)
-SELECT tenant_id, payload, pg_is_in_recovery() FROM events WHERE tenant_id = 'acme';
+-- Force a strongly consistent read on primary via stateless SQL hint (pg_is_in_recovery = f)
+/*+ route:primary */ SELECT tenant_id, payload, pg_is_in_recovery() FROM events WHERE tenant_id = 'acme';
 
 -- Session-level tenant context fallback
 SET app.tenant_id = 'acme';

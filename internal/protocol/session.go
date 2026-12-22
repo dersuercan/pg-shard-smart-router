@@ -30,11 +30,10 @@ type session struct {
 	metrics  *metrics.Metrics
 	logger   *slog.Logger
 
-	tenant      string
-	inTx        bool
-	txShardID   string
-	txConn      *pool.BackendConn
-	lastWriteAt map[string]time.Time
+	tenant    string
+	inTx      bool
+	txShardID string
+	txConn    *pool.BackendConn
 
 	prepared map[string]*pgproto3.Parse
 	extBuf   []pgproto3.FrontendMessage
@@ -57,9 +56,8 @@ func newSession(
 		router:      rtr,
 		pools:       pools,
 		metrics:     m,
-		logger:      logger.With("session_id", id, "client", conn.RemoteAddr().String()),
-		lastWriteAt: make(map[string]time.Time),
-		prepared:    make(map[string]*pgproto3.Parse),
+		logger:   logger.With("session_id", id, "client", conn.RemoteAddr().String()),
+		prepared: make(map[string]*pgproto3.Parse),
 	}
 }
 
@@ -207,7 +205,7 @@ func (s *session) handleSimpleQuery(ctx context.Context, q *pgproto3.Query) erro
 	if shardKey == "" {
 		shardKey = s.tenant
 	}
-	return s.execute(ctx, analysis.Kind, shardKey, func(bc *pool.BackendConn) error {
+	return s.execute(ctx, analysis.Kind, analysis.Hint, shardKey, func(bc *pool.BackendConn) error {
 		return bc.Send(q)
 	})
 }
@@ -286,7 +284,7 @@ func (s *session) handleExtendedSync(ctx context.Context) error {
 		shardKey = s.tenant
 	}
 
-	return s.execute(ctx, analysis.Kind, shardKey, func(bc *pool.BackendConn) error {
+	return s.execute(ctx, analysis.Kind, analysis.Hint, shardKey, func(bc *pool.BackendConn) error {
 		if !hasParse && bindMsg != nil && bindMsg.PreparedStatement != "" {
 			if p, ok := s.prepared[bindMsg.PreparedStatement]; ok {
 				if err := bc.Send(p); err != nil {
@@ -298,8 +296,8 @@ func (s *session) handleExtendedSync(ctx context.Context) error {
 	})
 }
 
-func (s *session) execute(ctx context.Context, kind parser.StmtKind, shardKey string, sendFn func(*pool.BackendConn) error) error {
-	target, err := s.resolveTarget(kind, shardKey)
+func (s *session) execute(ctx context.Context, kind parser.StmtKind, hint parser.RouteHint, shardKey string, sendFn func(*pool.BackendConn) error) error {
+	target, err := s.resolveTarget(kind, hint, shardKey)
 	if err != nil {
 		return s.sendRoutingError(err)
 	}
@@ -327,9 +325,6 @@ func (s *session) execute(ctx context.Context, kind parser.StmtKind, shardKey st
 	if release {
 		s.pools.Release(bc)
 	}
-	if !hadPGError && kind == parser.StmtWrite {
-		s.lastWriteAt[target.ShardID] = time.Now()
-	}
 
 	status := "ok"
 	if hadPGError {
@@ -346,7 +341,6 @@ func (s *session) endTx(isCommit bool, sendFn func(*pool.BackendConn) error, com
 	}
 
 	bc := s.txConn
-	shardID := s.txShardID
 	s.resetTxState()
 
 	if bc == nil {
@@ -357,19 +351,15 @@ func (s *session) endTx(isCommit bool, sendFn func(*pool.BackendConn) error, com
 		s.pools.Discard(bc)
 		return s.sendError("08006", fmt.Sprintf("backend %s failed: %v", tag, err))
 	}
-	hadPGError, proxyErr := s.relayUntilReady(bc)
-	if proxyErr != nil {
+	if _, proxyErr := s.relayUntilReady(bc); proxyErr != nil {
 		s.pools.Discard(bc)
 		return proxyErr
 	}
 	s.pools.Release(bc)
-	if isCommit && !hadPGError {
-		s.lastWriteAt[shardID] = time.Now()
-	}
 	return nil
 }
 
-func (s *session) resolveTarget(kind parser.StmtKind, shardKey string) (router.Target, error) {
+func (s *session) resolveTarget(kind parser.StmtKind, hint parser.RouteHint, shardKey string) (router.Target, error) {
 	if s.txConn != nil && shardKey != "" {
 		resolved, err := s.router.ResolveShard(shardKey)
 		if err == nil && resolved != s.txShardID {
@@ -379,10 +369,10 @@ func (s *session) resolveTarget(kind parser.StmtKind, shardKey string) (router.T
 
 	return s.router.Route(router.RouteRequest{
 		Kind:          kind,
+		Hint:          hint,
 		ShardKey:      shardKey,
 		InTx:          s.inTx,
 		PinnedShardID: s.txShardID,
-		LastWriteAt:   s.lastWriteAt,
 	})
 }
 
