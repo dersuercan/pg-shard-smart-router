@@ -106,5 +106,13 @@ make down
 ## Design Tradeoffs & Limitations
 
 - **Single-Shard Transactions**: Cross-shard transactions are rejected rather than implementing 2PC, keeping latency predictable and avoiding distributed lock coordination.
-- **No Cross-Shard Scatter-Gather (Yet)**: Queries without a shard key (and without session tenant context) return a clean `0A000` error instead of fanning out across all shards.
-- **Backend Authentication**: Backend connections support `trust`, `password`, and `md5` authentication; SCRAM-SHA-256 and frontend TLS termination are left as next steps.
+- **No Cross-Shard Scatter-Gather**: Queries without a shard key (and without session tenant context) return a clean `0A000` error instead of fanning out across all shards.
+
+## Next Steps (Production Readiness)
+
+The router is stateless and decouples topology via YAML, so it can run on container platforms (e.g., ECS/Kubernetes) against managed PostgreSQL clusters (e.g., AWS RDS). Before production deployment, the following items are planned:
+
+- **Backend & Frontend TLS**: Upgrade backend connections via PostgreSQL `SSLRequest` + TLS (`sslmode=require`/`verify-full`) for managed databases that enforce SSL (e.g., RDS `rds.force_ssl = 1`), plus optional frontend TLS termination.
+- **SCRAM-SHA-256 & Client Auth**: Add `AuthenticationSASL` (`SCRAM-SHA-256`) support for PostgreSQL 14+ backends (currently supports `trust`, `password`, and `md5`) and configurable frontend client authentication.
+- **Container Packaging & Secret Injection**: Add a multi-stage `Dockerfile` (with `gcc` in the builder stage for `libpg_query` CGO) and `${ENV_VAR}` expansion in `config.yaml` for injecting credentials from a secrets manager.
+- **Managed Failover Hardening**: Add `max_conn_lifetime` to connection pools and verify `pg_is_in_recovery() = false` on primary health probes so Multi-AZ DNS failovers cleanly evict stale pooled connections.
